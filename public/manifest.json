@@ -1,8 +1,8 @@
 {
   "name": "Meu Financeiro",
   "short_name": "Financeiro",
-  "start_url": "/meu-financeiro/",
-  "scope": "/meu-financeiro/",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#14171c",
   "theme_color": "#14171c",

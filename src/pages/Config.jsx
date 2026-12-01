@@ -1,0 +1,191 @@
+import { useState } from 'react';
+import { useApp } from '../context/AppContext';
+import { useConfirm } from '../components/ConfirmDialog';
+import { brl } from '../lib/finance';
+
+const emptyForm = { name: '', limit: '', closingDay: 20, dueDay: 27 };
+
+const RESET_GROUPS = [
+  { key: 'fixas', label: 'Despesas fixas (contas recorrentes)' },
+  { key: 'cartoes', label: 'Cartões cadastrados e compras lançadas neles' },
+  { key: 'gastos', label: 'Despesas variáveis do dia a dia' },
+  { key: 'entradas', label: 'Entradas (salário, renda extra)' },
+  { key: 'investimentos', label: 'Investimentos' },
+];
+
+export default function Config() {
+  const { cards, purchases, recurringDebts, expenses, incomes, investments, who } = useApp();
+  const confirm = useConfirm();
+  const [editId, setEditId] = useState(null);
+  const [form, setForm] = useState(emptyForm);
+
+  const [selectedReset, setSelectedReset] = useState({});
+  const [resetWord, setResetWord] = useState('');
+  const [resetting, setResetting] = useState(false);
+  const [resetDone, setResetDone] = useState(null);
+
+  function toggleReset(key) {
+    setResetDone(null);
+    setSelectedReset(s => ({ ...s, [key]: !s[key] }));
+  }
+
+  function countFor(key) {
+    if (key === 'fixas') return recurringDebts.data.length;
+    if (key === 'cartoes') return cards.data.length + purchases.data.length;
+    if (key === 'gastos') return expenses.data.length;
+    if (key === 'entradas') return incomes.data.length;
+    if (key === 'investimentos') return investments.data.length;
+    return 0;
+  }
+
+  const selectedKeys = RESET_GROUPS.filter(g => selectedReset[g.key]).map(g => g.key);
+  const totalSelecionado = selectedKeys.reduce((s, k) => s + countFor(k), 0);
+  const podeResetar = selectedKeys.length > 0 && resetWord.trim().toUpperCase() === 'APAGAR' && !resetting;
+
+  async function handleReset() {
+    if (!podeResetar) return;
+    const labels = selectedKeys.map(k => RESET_GROUPS.find(g => g.key === k).label).join(', ');
+    const ok = await confirm(
+      `Isso vai apagar definitivamente ${totalSelecionado} lançamento(s) de: ${labels}. ` +
+      `Essa ação não pode ser desfeita e some tanto para você quanto para quem mais usa o sistema. Confirma?`
+    );
+    if (!ok) return;
+    setResetting(true);
+    setResetDone(null);
+    try {
+      if (selectedReset.cartoes) {
+        for (const p of purchases.data) await purchases.remove(p.id);
+        for (const c of cards.data) await cards.remove(c.id);
+      }
+      if (selectedReset.fixas) {
+        for (const d of recurringDebts.data) await recurringDebts.remove(d.id);
+      }
+      if (selectedReset.gastos) {
+        for (const e of expenses.data) await expenses.remove(e.id);
+      }
+      if (selectedReset.entradas) {
+        for (const i of incomes.data) await incomes.remove(i.id);
+      }
+      if (selectedReset.investimentos) {
+        for (const i of investments.data) await investments.remove(i.id);
+      }
+      setResetDone(`Pronto! ${totalSelecionado} lançamento(s) apagado(s). Pode começar a lançar tudo de novo.`);
+      setSelectedReset({});
+      setResetWord('');
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  function startEdit(c) {
+    setEditId(c.id);
+    setForm({ name: c.name, limit: c.limit, closingDay: c.closingDay, dueDay: c.dueDay });
+  }
+  function cancelEdit() { setEditId(null); setForm(emptyForm); }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const payload = { name: form.name, limit: parseFloat(form.limit), closingDay: parseInt(form.closingDay), dueDay: parseInt(form.dueDay) };
+    if (editId) { await cards.update(editId, payload); cancelEdit(); }
+    else { await cards.add(payload); setForm(emptyForm); }
+  }
+  async function handleDelete(c) {
+    if (await confirm(`Excluir o cartão "${c.name}" e todas as compras lançadas nele? Essa ação não pode ser desfeita.`)) {
+      const toDelete = purchases.data.filter(p => p.cardId === c.id);
+      for (const p of toDelete) await purchases.remove(p.id);
+      await cards.remove(c.id);
+    }
+  }
+
+  return (
+    <div>
+      <div className="page-title">Configurações</div>
+
+      <div className="panel">
+        <div className="panel-title">Logado como</div>
+        <div className="hint" style={{ marginTop: 0 }}>{who}</div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-title">{editId ? 'Editar cartão' : 'Novo cartão de crédito'}</div>
+        <form onSubmit={handleSubmit}>
+          <div className="form-row">
+            <div className="field" style={{ flex: 2 }}>
+              <label>Nome</label>
+              <input required value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+            </div>
+            <div className="field">
+              <label>Limite (R$)</label>
+              <input type="number" step="0.01" min="0" required value={form.limit} onChange={e => setForm(f => ({ ...f, limit: e.target.value }))} />
+            </div>
+            <div className="field">
+              <label>Fechamento</label>
+              <input type="number" min="1" max="31" required value={form.closingDay} onChange={e => setForm(f => ({ ...f, closingDay: e.target.value }))} />
+            </div>
+            <div className="field">
+              <label>Vencimento</label>
+              <input type="number" min="1" max="31" required value={form.dueDay} onChange={e => setForm(f => ({ ...f, dueDay: e.target.value }))} />
+            </div>
+          </div>
+          <div className="form-row">
+            <button className="btn" type="submit">{editId ? 'Salvar' : 'Adicionar cartão'}</button>
+            {editId && <button type="button" className="btn secondary" onClick={cancelEdit}>Cancelar</button>}
+          </div>
+          {editId && <div className="hint">Alterar o limite aqui não mexe nas compras já lançadas.</div>}
+        </form>
+      </div>
+
+      <div className="panel">
+        <div className="panel-title">Cartões cadastrados ({cards.data.length})</div>
+        {cards.data.length ? (
+          <table>
+            <thead><tr><th>Nome</th><th>Limite</th><th>Fecha</th><th>Vence</th><th></th></tr></thead>
+            <tbody>
+              {cards.data.map(c => (
+                <tr key={c.id}>
+                  <td>{c.name}</td>
+                  <td className="num" data-label="Limite">{brl(c.limit)}</td>
+                  <td data-label="Fecha">dia {c.closingDay}</td>
+                  <td data-label="Vence">dia {c.dueDay}</td>
+                  <td>
+                    <button className="btn-icon" onClick={() => startEdit(c)}>✎</button>
+                    <button className="btn-icon" onClick={() => handleDelete(c)}>✕</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <div className="empty">Nenhum cartão cadastrado.</div>}
+      </div>
+
+      <div className="panel" style={{ border: '1px solid var(--red)' }}>
+        <div className="panel-title" style={{ color: 'var(--red)' }}>Zona de risco — resetar dados</div>
+        <div className="hint" style={{ marginTop: 0 }}>
+          Use isso quando quiser apagar os lançamentos antigos e relançar tudo do zero (cartões, despesas, entradas...).
+          Marque só o que quiser apagar — o que não marcar continua intacto. Vale para você e para quem mais usa o sistema.
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '14px 0' }}>
+          {RESET_GROUPS.map(g => (
+            <label key={g.key} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!selectedReset[g.key]} onChange={() => toggleReset(g.key)} />
+              <span>{g.label}</span>
+              <span className="hint" style={{ margin: 0 }}>({countFor(g.key)} lançamento{countFor(g.key) === 1 ? '' : 's'})</span>
+            </label>
+          ))}
+        </div>
+        {selectedKeys.length > 0 && (
+          <div className="form-row" style={{ alignItems: 'flex-end' }}>
+            <div className="field">
+              <label>Digite APAGAR para liberar o botão</label>
+              <input value={resetWord} onChange={e => setResetWord(e.target.value)} placeholder="APAGAR" />
+            </div>
+            <button className="btn danger" disabled={!podeResetar} onClick={handleReset}>
+              {resetting ? 'Apagando...' : `Apagar ${totalSelecionado} lançamento${totalSelecionado === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        )}
+        {resetDone && <div className="hint" style={{ color: 'var(--green)' }}>{resetDone}</div>}
+      </div>
+    </div>
+  );
+}
