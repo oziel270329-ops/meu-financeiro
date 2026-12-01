@@ -38,6 +38,27 @@ export default function Config() {
     return 0;
   }
 
+  function handleExport() {
+    const data = {
+      exportadoEm: new Date().toISOString(),
+      cards: cards.data,
+      purchases: purchases.data,
+      recurringDebts: recurringDebts.data,
+      expenses: expenses.data,
+      incomes: incomes.data,
+      investments: investments.data,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `meu-financeiro-export-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   const selectedKeys = RESET_GROUPS.filter(g => selectedReset[g.key]).map(g => g.key);
   const totalSelecionado = selectedKeys.reduce((s, k) => s + countFor(k), 0);
   const podeResetar = selectedKeys.length > 0 && resetWord.trim().toUpperCase() === 'APAGAR' && !resetting;
@@ -156,6 +177,15 @@ export default function Config() {
             </tbody>
           </table>
         ) : <div className="empty">Nenhum cartão cadastrado.</div>}
+      </div>
+
+      <div className="panel">
+        <div className="panel-title">Exportar dados</div>
+        <div className="hint" style={{ marginTop: 0 }}>
+          Baixa um arquivo .json com tudo que está no sistema (cartões, compras, despesas, entradas, investimentos).
+          Útil pra conferir os dados ou mandar pra análise.
+        </div>
+        <button className="btn" style={{ marginTop: 10 }} onClick={handleExport}>⬇ Exportar tudo (.json)</button>
       </div>
 
       <div className="panel" style={{ border: '1px solid var(--red)' }}>
