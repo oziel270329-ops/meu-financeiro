@@ -157,9 +157,9 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
                         <input type="checkbox" checked={it.parcelado} onChange={e => updateItem(it.key, { parcelado: e.target.checked, parcelaAtual: it.parcelaAtual || 1, parcelaTotal: it.parcelaTotal || 2 })} style={{ width: 'auto', padding: 0 }} />
                         {it.parcelado && (
                           <>
-                            <input type="number" min="1" value={it.parcelaAtual || 1} onChange={e => updateItem(it.key, { parcelaAtual: parseInt(e.target.value) || 1 })} style={{ width: 40 }} />
+                            <input type="number" min="1" value={it.parcelaAtual || 1} onChange={e => updateItem(it.key, { parcelaAtual: parseInt(e.target.value) || 1 })} style={{ width: 48, padding: '4px 2px', textAlign: 'center' }} />
                             /
-                            <input type="number" min="1" value={it.parcelaTotal || 2} onChange={e => updateItem(it.key, { parcelaTotal: parseInt(e.target.value) || 1 })} style={{ width: 40 }} />
+                            <input type="number" min="1" value={it.parcelaTotal || 2} onChange={e => updateItem(it.key, { parcelaTotal: parseInt(e.target.value) || 1 })} style={{ width: 48, padding: '4px 2px', textAlign: 'center' }} />
                           </>
                         )}
                       </label>
