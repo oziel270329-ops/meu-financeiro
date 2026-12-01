@@ -126,7 +126,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
             <table>
               <thead>
                 <tr>
-                  <th><input type="checkbox" checked={selecionadosCount === itens.length} onChange={e => toggleAll(e.target.checked)} /></th>
+                  <th><input type="checkbox" checked={selecionadosCount === itens.length} onChange={e => toggleAll(e.target.checked)} style={{ width: 'auto', padding: 0 }} /></th>
                   <th>Data</th>
                   <th>Descrição</th>
                   <th>Categoria</th>
@@ -138,7 +138,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
               <tbody>
                 {itens.map(it => (
                   <tr key={it.key} style={it.duplicata ? { background: 'var(--red-dim)' } : undefined}>
-                    <td><input type="checkbox" checked={it.include} onChange={e => updateItem(it.key, { include: e.target.checked })} /></td>
+                    <td><input type="checkbox" checked={it.include} onChange={e => updateItem(it.key, { include: e.target.checked })} style={{ width: 'auto', padding: 0 }} /></td>
                     <td data-label="Data" style={{ whiteSpace: 'nowrap' }}>{it.dateStr}</td>
                     <td data-label="Descrição">
                       <input value={it.description} onChange={e => updateItem(it.key, { description: e.target.value })} style={{ width: '100%' }} />
@@ -154,7 +154,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
                     </td>
                     <td data-label="Parcelado">
                       <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <input type="checkbox" checked={it.parcelado} onChange={e => updateItem(it.key, { parcelado: e.target.checked, parcelaAtual: it.parcelaAtual || 1, parcelaTotal: it.parcelaTotal || 2 })} />
+                        <input type="checkbox" checked={it.parcelado} onChange={e => updateItem(it.key, { parcelado: e.target.checked, parcelaAtual: it.parcelaAtual || 1, parcelaTotal: it.parcelaTotal || 2 })} style={{ width: 'auto', padding: 0 }} />
                         {it.parcelado && (
                           <>
                             <input type="number" min="1" value={it.parcelaAtual || 1} onChange={e => updateItem(it.key, { parcelaAtual: parseInt(e.target.value) || 1 })} style={{ width: 40 }} />

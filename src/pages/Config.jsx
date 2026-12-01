@@ -167,7 +167,7 @@ export default function Config() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '14px 0' }}>
           {RESET_GROUPS.map(g => (
             <label key={g.key} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input type="checkbox" checked={!!selectedReset[g.key]} onChange={() => toggleReset(g.key)} />
+              <input type="checkbox" checked={!!selectedReset[g.key]} onChange={() => toggleReset(g.key)} style={{ width: 'auto', padding: 0 }} />
               <span>{g.label}</span>
               <span className="hint" style={{ margin: 0 }}>({countFor(g.key)} lançamento{countFor(g.key) === 1 ? '' : 's'})</span>
             </label>
