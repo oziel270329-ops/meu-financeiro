@@ -26,7 +26,7 @@ export default function PurchaseForm({ purchase, onSubmit, onCancel, inline, who
     e.preventDefault();
     const recurring = isRec;
     onSubmit({
-      description, category,
+      description, category, recurring,
       totalAmount: recurring ? parcelaVal : totalCalculado,
       installments: recurring ? 1 : nParcelas,
       endMonth: recurring ? (endMonth || null) : null,
