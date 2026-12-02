@@ -79,6 +79,13 @@ input[type=number]{font-family:'JetBrains Mono',monospace;}
 table{width:100%; border-collapse:collapse; font-size:13.5px;}
 th{text-align:left; color:var(--text-dim); font-size:11px; text-transform:uppercase; letter-spacing:.4px; padding:8px 10px; border-bottom:1px solid var(--border); font-weight:600;}
 td{padding:10px 10px; border-bottom:1px solid var(--border); vertical-align:top;}
+/* Cabeçalho fixo (sticky) ao rolar uma tabela dentro de um contêiner com rolagem */
+.table-scroll{max-height:480px; overflow-y:auto; overflow-x:auto;}
+.table-scroll table{border-collapse:separate; border-spacing:0;}
+.table-scroll thead th{position:sticky; top:0; background:var(--bg-panel); z-index:1;}
+th.sortable{cursor:pointer; user-select:none; white-space:nowrap;}
+th.sortable:hover{color:var(--text);}
+th.sortable .sort-arrow{display:inline-block; margin-left:3px; color:var(--amber); opacity:.9;}
 tr:last-child td{border-bottom:none;}
 tr:hover td{background:var(--bg-hover);}
 .num{font-family:'JetBrains Mono',monospace; text-align:right;}

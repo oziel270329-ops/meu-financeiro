@@ -18,9 +18,30 @@ export default function Cartoes() {
   const [saldoInicialFor, setSaldoInicialFor] = useState(null);
   const [saldoForm, setSaldoForm] = useState({ parcela: '', vezes: '' });
   const [importFor, setImportFor] = useState(null);
+  const [sortBy, setSortBy] = useState({});
 
   function toggleExpanded(cardId) {
     setExpanded(e => ({ ...e, [cardId]: !e[cardId] }));
+  }
+
+  function toggleSort(cardId, field) {
+    setSortBy(s => {
+      const cur = s[cardId];
+      const dir = cur && cur.field === field && cur.dir === 'asc' ? 'desc' : 'asc';
+      return { ...s, [cardId]: { field, dir } };
+    });
+  }
+
+  function parcelaValue(p) {
+    return p.recurring
+      ? p.totalAmount
+      : installmentValue(p, Math.max(0, Math.min(ymDiff(viewMonth, p.firstMonth), (p.installments || 1) - 1)));
+  }
+
+  function sortArrow(cardId, field) {
+    const conf = sortBy[cardId];
+    if (!conf || conf.field !== field) return null;
+    return <span className="sort-arrow">{conf.dir === 'asc' ? '▲' : '▼'}</span>;
   }
 
   async function submitPurchase(cardId, data) {
@@ -98,7 +119,23 @@ export default function Cartoes() {
         const fatura = cardInvoiceForMonth(purchases.data, c.id, viewMonth);
         const paid = isInvoicePaid(c, viewMonth);
         const usedLimit = purchases.data.filter(p => p.cardId === c.id).reduce((s, p) => s + (remainingBalancePurchase(p, c) || 0), 0);
-        const list = purchases.data.filter(p => p.cardId === c.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        const sortConf = sortBy[c.id];
+        const list = purchases.data.filter(p => p.cardId === c.id).sort((a, b) => {
+          if (!sortConf) return (b.createdAt || 0) - (a.createdAt || 0);
+          const mul = sortConf.dir === 'asc' ? 1 : -1;
+          switch (sortConf.field) {
+            case 'description':
+              return mul * (a.description || '').localeCompare(b.description || '', 'pt-BR');
+            case 'category':
+              return mul * (a.category || 'Outros').localeCompare(b.category || 'Outros', 'pt-BR');
+            case 'parcela':
+              return mul * (parcelaValue(a) - parcelaValue(b));
+            case 'firstMonth':
+              return mul * (a.firstMonth || '').localeCompare(b.firstMonth || '');
+            default:
+              return 0;
+          }
+        });
         const isOpen = !!expanded[c.id];
 
         return (
@@ -137,9 +174,18 @@ export default function Cartoes() {
             {!list.length ? (
               <div className="empty">Nenhuma compra.</div>
             ) : (
+              <div className="table-scroll">
               <table>
                 <thead>
-                  <tr><th>Descrição</th><th>Categoria</th><th>Tipo</th><th style={{ textAlign: 'right' }}>Parcela</th><th>1ª Parcela</th><th>Status</th><th style={{ textAlign: 'right' }}>Ações</th></tr>
+                  <tr>
+                    <th className="sortable" onClick={() => toggleSort(c.id, 'description')}>Descrição{sortArrow(c.id, 'description')}</th>
+                    <th className="sortable" onClick={() => toggleSort(c.id, 'category')}>Categoria{sortArrow(c.id, 'category')}</th>
+                    <th>Tipo</th>
+                    <th className="sortable" style={{ textAlign: 'right' }} onClick={() => toggleSort(c.id, 'parcela')}>Parcela{sortArrow(c.id, 'parcela')}</th>
+                    <th className="sortable" onClick={() => toggleSort(c.id, 'firstMonth')}>1ª Parcela{sortArrow(c.id, 'firstMonth')}</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Ações</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {list.map(p => {
@@ -161,7 +207,7 @@ export default function Cartoes() {
                       statusTag = idx < 0 ? 'blue' : idx >= p.installments ? 'green' : 'amber';
                       tipoCell = <span className={`tag ${p.installments > 1 ? 'amber' : 'blue'}`}>{p.installments > 1 ? p.installments + 'x' : 'à vista'}</span>;
                     }
-                    const parcela = p.recurring ? p.totalAmount : installmentValue(p, Math.max(0, Math.min(ymDiff(viewMonth, p.firstMonth), (p.installments || 1) - 1)));
+                    const parcela = parcelaValue(p);
 
                     return (
                       <Fragment key={p.id}>
@@ -201,6 +247,7 @@ export default function Cartoes() {
                   })}
                 </tbody>
               </table>
+              </div>
             )}
 
             <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
