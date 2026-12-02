@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useConfirm } from '../components/ConfirmDialog';
-import { brl } from '../lib/finance';
+import {
+  allCardsTotalForMonth, brl, fixedTotalForMonth, totalForMonth, totalOutstandingDebt,
+  ymAdd, ymFull, ymLabel, ymNow,
+} from '../lib/finance';
 
 const emptyForm = { name: '', limit: '', closingDay: 20, dueDay: 27 };
 
@@ -53,6 +56,68 @@ export default function Config() {
     const a = document.createElement('a');
     a.href = url;
     a.download = `meu-financeiro-export-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleExportRelatorio() {
+    const hoje = ymNow();
+    const meses = Array.from({ length: 13 }, (_, i) => ymAdd(hoje, i)); // mês atual + 12 à frente
+
+    const ativos = investments.data.reduce((s, i) => s + Number(i.amount || 0), 0);
+    const passivos = totalOutstandingDebt(recurringDebts.data, purchases.data, cards.data);
+    const patrimonioLiquido = ativos - passivos;
+
+    let txt = 'RELATÓRIO FINANCEIRO — Meu Financeiro\n';
+    txt += `Gerado em: ${new Date().toLocaleString('pt-BR')}\n`;
+    txt += '='.repeat(64) + '\n\n';
+
+    txt += `BALANÇO PATRIMONIAL SIMPLIFICADO (posição em ${ymFull(hoje)})\n`;
+    txt += '-'.repeat(64) + '\n';
+    txt += 'ATIVOS\n';
+    txt += `  Total aportado em investimentos (acumulado)....... ${brl(ativos)}\n\n`;
+    txt += 'PASSIVOS\n';
+    txt += `  Saldo devedor (cartões + dívidas fixas c/ término). ${brl(passivos)}\n\n`;
+    txt += `PATRIMÔNIO LÍQUIDO (Ativos - Passivos)............... ${brl(patrimonioLiquido)}\n\n`;
+    txt += 'Obs: este app não controla saldo em conta corrente/poupança. "Ativos" aqui é só o\n';
+    txt += 'total já aportado em investimentos, e "Passivos" é o que ainda falta pagar de\n';
+    txt += 'cartões e dívidas fixas com data de término definida.\n\n';
+    txt += '='.repeat(64) + '\n\n';
+
+    txt += `DRE PROJETADA — ${ymLabel(hoje)} a ${ymLabel(meses[meses.length - 1])}\n`;
+    txt += '-'.repeat(64) + '\n';
+
+    let acumulado = 0;
+    meses.forEach(m => {
+      const receitas = totalForMonth(incomes.data, m);
+      const fixas = fixedTotalForMonth(recurringDebts.data, m);
+      const cartoes = allCardsTotalForMonth(cards.data, purchases.data, m);
+      const variaveis = totalForMonth(expenses.data, m);
+      const aportes = totalForMonth(investments.data, m);
+      const resultado = receitas - fixas - cartoes - variaveis - aportes;
+      acumulado += resultado;
+
+      txt += `\n${ymFull(m)}${m === hoje ? ' (mês atual)' : ''}\n`;
+      txt += `  (+) Receitas.......................... ${brl(receitas)}\n`;
+      txt += `  (-) Despesas fixas.................... ${brl(fixas)}\n`;
+      txt += `  (-) Faturas de cartão................. ${brl(cartoes)}\n`;
+      txt += `  (-) Despesas variáveis................ ${brl(variaveis)}\n`;
+      txt += `  (-) Investimentos/aportes............. ${brl(aportes)}\n`;
+      txt += `  (=) RESULTADO DO MÊS.................. ${brl(resultado)}\n`;
+      txt += `      Resultado acumulado no período..... ${brl(acumulado)}\n`;
+    });
+
+    txt += '\n' + '='.repeat(64) + '\n';
+    txt += 'Dados brutos (cartões, compras, dívidas fixas, gastos, entradas e investimentos)\n';
+    txt += 'disponíveis no botão "Exportar tudo (.json)" acima, se precisar de mais detalhe.\n';
+
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `meu-financeiro-dre-balanco-${hoje}.txt`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -186,6 +251,11 @@ export default function Config() {
           Útil pra conferir os dados ou mandar pra análise.
         </div>
         <button className="btn" style={{ marginTop: 10 }} onClick={handleExport}>⬇ Exportar tudo (.json)</button>
+        <div className="hint" style={{ marginTop: 14 }}>
+          Baixa um relatório em texto com Balanço Patrimonial simplificado (hoje) e DRE projetada
+          mês a mês (mês atual + 12 meses à frente). Pronto pra colar ou anexar numa conversa com a IA.
+        </div>
+        <button className="btn secondary" style={{ marginTop: 10 }} onClick={handleExportRelatorio}>📊 Exportar Balanço + DRE (.txt)</button>
       </div>
 
       <div className="panel" style={{ border: '1px solid var(--red)' }}>
