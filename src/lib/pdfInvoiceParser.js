@@ -47,7 +47,49 @@ const LINE_RE = new RegExp(
   `^(${DATE_RE})(?:\\s+\\d{1,2}:\\d{2})?\\s+(.+?)\\s+R?\\$?\\s*(-?\\d{1,3}(?:\\.\\d{3})*,\\d{2})([DC](?![a-zA-Z]))?\\s*(-)?`,
   'i'
 );
-const RUIDO_RE = /pagamento\s+(da\s+fatura|efetuado|recebido)|obrigado\s+pelo\s+pagamento|pag\s+boleto|total\s+da\s+fatura\s+anterior|^saldo\s+anterior|^(total|subtotal|saldo|limite|encargos|juros|iof|anuidade|multa)/i;
+const RUIDO_RE = /pagamento\s+(d[ae]\s+fatura|efetuado|recebido)|obrigado\s+pelo\s+pagamento|pag\s+boleto|total\s+da\s+fatura\s+anterior|^saldo\s+anterior|^(total|subtotal|saldo|limite|encargos|juros|iof|anuidade|multa)/i;
+
+const VAL = '-?\\d{1,3}(?:\\.\\d{3})*,\\d{2}';
+const DATA_VALOR_RE = new RegExp(`^(${DATE_RE})(?:\\s+\\d{1,2}:\\d{2})?\\s+(?:R\\$\\s*)?(${VAL})$`, 'i');
+const COMECA_DATA_RE = new RegExp(`^${DATE_RE}(?![\\d])`, 'i');
+const CABECALHO_RE = /^(movimenta|vitoria|saldos?\b|demonstrativo|fatura|total|cota[cç][aã]o|\*)/i;
+
+/**
+ * Junta linhas que alguns bancos quebram em duas/três:
+ *  - Caixa (app "Próxima Fatura"): "28/09 58,09" e, na linha de baixo, "MERCADOLIVRE ME 03 10"
+ *    (parcela "03 10" = 3/10; "AJUSTE CRED..." é crédito);
+ *  - Sicredi: descrição partida no meio ("Iof Complementar S/ Saldo Ro-" / "15/dez 21:53 R$ 2,48" / "tativo");
+ *  - "-R$ 653,28" (sinal antes do R$) vira "R$ -653,28".
+ * Linhas no formato normal "data descrição valor" passam sem mudança.
+ */
+export function normalizarLinhas(lines) {
+  const L = lines.map(x => x.trim()).map(x => x.replace(/-\s*R\$\s*(?=\d)/g, 'R$ -'));
+  const out = [];
+  for (let i = 0; i < L.length; i++) {
+    const cur = L[i], next = L[i + 1], next2 = L[i + 2];
+    if (next && next2 && !COMECA_DATA_RE.test(cur) && /[A-Za-zÀ-ÿ]-$/.test(cur) && DATA_VALOR_RE.test(next) && /^[a-zà-ÿ]{1,15}$/.test(next2)) {
+      const m = next.match(DATA_VALOR_RE);
+      out.push(`${m[1]} ${cur.slice(0, -1)}${next2} R$ ${m[2]}`);
+      i += 2;
+      continue;
+    }
+    const m = cur.match(DATA_VALOR_RE);
+    if (m && next && !COMECA_DATA_RE.test(next) && !DATA_VALOR_RE.test(next) && /[A-Za-zÀ-ÿ]{2,}/.test(next) && !CABECALHO_RE.test(next)) {
+      let desc = next;
+      let val = m[2];
+      if (/^(ajuste\s+cr[eé]d|estorno|cr[eé]dito)/i.test(desc) && !val.startsWith('-')) val = `-${val}`;
+      desc = desc.replace(/\s(\d{2})\s(\d{2})$/, (mm, a, b) => (+a >= 1 && +b >= 2 && +a <= +b && +b <= 48 ? ` ${a}/${b}` : mm));
+      desc = desc.replace(/^(\d{1,2})\s+(parcela\s+anuidade)$/i, 'ANUIDADE (parcela $1)');
+      out.push(`${m[1]} ${desc} R$ ${val}`);
+      i += 1;
+      continue;
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
+const ENCARGO_RESUMO_RE = new RegExp(`^(Encargos (?:rotativos|saque|compras parceladas|parcelamento de fatura|parcelamento de rotativo)|IOF)\\s+(\\d{1,3}(?:\\.\\d{3})*,\\d{2})(?![\\d%,])`, 'i');
 
 /**
  * Varre as linhas de texto da fatura e extrai candidatos a lançamento.
@@ -60,7 +102,8 @@ const RUIDO_RE = /pagamento\s+(da\s+fatura|efetuado|recebido)|obrigado\s+pelo\s+
  */
 const SECAO_RE = /^(restaurantes|sa[uú]de|servi[cç]os|supermercados|transporte|vestu[aá]rio|lazer|viagens?|educa[cç][aã]o|combust[ií]vel|farm[aá]cia|diversos|outros lan[cç]amentos|compras parceladas|pagamentos\/cr[eé]ditos)$/i;
 
-export function parseInvoiceLines(lines) {
+export function parseInvoiceLines(rawLines) {
+  const lines = normalizarLinhas(rawLines);
   const candidates = [];
   let secao = null; // cabeçalho de seção do banco (ex.: BB agrupa por "Restaurantes", "Saúde"...)
   for (const raw of lines) {
@@ -103,6 +146,24 @@ export function parseInvoiceLines(lines) {
       secao,
     });
   }
+
+  // Sicredi: os encargos (rotativo, IOF, juros de parcelado) só aparecem no "Resumo da fatura",
+  // não na tabela de transações, mas entram no total. Sem eles a fatura não fecha.
+  if (lines.some(l => /^subtotal encargos/i.test(l)) && lines.some(l => /resumo da fatura/i.test(l))) {
+    const vistos = new Set();
+    for (const l of lines) {
+      const m = l.match(ENCARGO_RESUMO_RE);
+      if (!m) continue;
+      const nome = m[1].replace(/\s+/g, ' ');
+      if (vistos.has(nome.toLowerCase())) continue;
+      vistos.add(nome.toLowerCase());
+      const value = parseFloat(m[2].replace(/\./g, '').replace(',', '.'));
+      if (!(value > 0)) continue;
+      if (candidates.some(c => /encarg|juros|iof/i.test(c.description) && Math.abs(c.value - value) < 0.015)) continue;
+      const description = nome.charAt(0).toUpperCase() + nome.slice(1).toLowerCase();
+      candidates.push({ key: `resumo-${description}-${value}-${candidates.length}`, dateStr: '', description, value, parcelaAtual: null, parcelaTotal: null, secao: 'Encargos' });
+    }
+  }
   return candidates;
 }
 
@@ -112,7 +173,7 @@ export function parseInvoiceLines(lines) {
  */
 export function parseInvoiceReversals(lines) {
   const out = [];
-  for (const raw of lines) {
+  for (const raw of normalizarLinhas(lines)) {
     const m = raw.trim().match(LINE_RE);
     if (!m) continue;
     const [, dateStr, descRaw, valueStr] = m;
@@ -129,7 +190,7 @@ export function parseInvoiceReversals(lines) {
  */
 export function parseInvoiceCreditos(lines) {
   const out = [];
-  for (const raw of lines) {
+  for (const raw of normalizarLinhas(lines)) {
     const m = raw.trim().match(LINE_RE);
     if (!m) continue;
     const [, dateStr, descRaw, valueStr] = m;

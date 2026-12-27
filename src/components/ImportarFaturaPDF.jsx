@@ -21,6 +21,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const [anuExcluir, setAnuExcluir] = useState([]);
   const [descontos, setDescontos] = useState(0);
   const [mesDetectado, setMesDetectado] = useState(false);
+  const [mesInferido, setMesInferido] = useState(false);
   const [pcvExcluir, setPcvExcluir] = useState([]);
   const [mostrarJa, setMostrarJa] = useState(false);
   const confirm = useConfirm();
@@ -68,13 +69,17 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
     try {
       const { extractLinesFromPdf, parseInvoiceLines, parseInvoiceReversals, parseInvoiceCreditos, detectarMesVencimento } = await import('../lib/pdfInvoiceParser');
       const lines = await extractLinesFromPdf(file);
+      if (!lines.length) {
+        setErro('Esse PDF não tem texto (é uma imagem/foto da fatura), então não dá pra ler automaticamente. Use o PDF da fatura baixado no app ou Internet Banking do banco (aquele em que dá pra selecionar o texto) ou lance manualmente.');
+        setStatus('erro');
+        return;
+      }
       const parsed = parseInvoiceLines(lines);
       const rev = parseInvoiceReversals(lines);
       const cred = parseInvoiceCreditos(lines);
       const detectado = detectarMesVencimento(lines);
-      const mes = detectado || invMonth;
-      setMesDetectado(!!detectado);
-      setInvMonth(mes);
+      let mes = detectado || invMonth;
+      let inferido = false;
       setReversos(rev);
       setCreditos(cred);
       if (!parsed.length) {
@@ -89,6 +94,22 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
         parcelado: c.parcelaTotal != null,
         recorrente: c.parcelaTotal == null && pareceAssinatura(c.description),
       }));
+      // Sem vencimento no PDF (ex.: "Próxima Fatura" da Caixa): escolhe o mês em que mais parcelas
+      // já lançadas encaixam (parcela certa, sem divergência). Em empate, fica o mês atual da tela.
+      if (!detectado) {
+        const origs = base.map(b => b.orig);
+        const pontos = m => crossCheck(origs, existingPurchases, m).results.filter(r => r.status === 'ja' && !r.note).length;
+        let melhor = mes, melhorPts = pontos(mes);
+        for (let k = -2; k <= 3; k++) {
+          const m = ymAdd(viewMonth, k);
+          const pts = pontos(m);
+          if (pts > melhorPts) { melhor = m; melhorPts = pts; }
+        }
+        if (melhor !== mes) { mes = melhor; inferido = true; }
+      }
+      setMesDetectado(!!detectado);
+      setMesInferido(inferido);
+      setInvMonth(mes);
       setItens(cruzar(base, mes, rev, cred));
       setStatus('revisao');
     } catch (err) {
@@ -102,6 +123,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
     if (!novoMes) return;
     setInvMonth(novoMes);
     setMesDetectado(false);
+    setMesInferido(false);
     setItens(lista => cruzar(lista, novoMes));
   }
 
@@ -155,7 +177,8 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const isentas = itens.filter(it => it.status === 'isenta').length;
   const totalPcvOrig = itens.filter(it => it.status === 'convertida').reduce((s, it) => s + (Number(it.orig.value) || 0), 0);
   const totalFatura = itens.reduce((s, it) => s + (Number(it.orig.value) || 0), 0);
-  const liquidoFatura = Math.round((totalFatura - totalPcvOrig - descontos) * 100) / 100;
+  const totalCreditos = creditos.reduce((s, c) => s + c.amount, 0);
+  const liquidoFatura = Math.round((totalFatura - totalPcvOrig - totalCreditos) * 100) / 100;
   const totalSistema = existingPurchases.reduce((s, p) => s + purchaseAmountForMonth(p, invMonth), 0);
 
   return (
@@ -198,6 +221,8 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
               <input type="month" value={invMonth} onChange={e => mudarMes(e.target.value)} style={{ width: 'auto' }} />
             </label>
             {mesDetectado && <span className="hint" style={{ margin: 0 }}>detectado pelo vencimento no PDF — se estiver errado, troque aqui</span>}
+            {mesInferido && <span className="hint" style={{ margin: 0, color: 'var(--amber)' }}>o PDF não traz o vencimento; escolhi o mês em que as parcelas já lançadas batem — confira e troque se estiver errado</span>}
+            {!mesDetectado && !mesInferido && <span className="hint" style={{ margin: 0, color: 'var(--amber)' }}>o PDF não traz o vencimento — confira o mês da fatura</span>}
             <span className="hint" style={{ margin: 0 }}>
               {ymLabel(invMonth)}: fatura lida <b>{brl(totalFatura)}</b> ({itens.length} linhas) · já lançado no sistema <b>{brl(totalSistema)}</b>
             </span>
@@ -210,9 +235,9 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
             As já lançadas vêm desmarcadas. Parcelas detectadas assumem que a 1ª parcela caiu em meses
             anteriores a {ymLabel(invMonth)}.
           </div>
-          {(convertidas > 0 || descontos > 0) && (
+          {(convertidas > 0 || totalCreditos > 0) && (
             <div className="hint" style={{ marginTop: 6 }}>
-              Líquido da fatura = compras {brl(totalFatura)}{totalPcvOrig > 0 && <> − originais PCV {brl(totalPcvOrig)}</>}{descontos > 0 && <> − descontos {brl(descontos)}</>} = <b>{brl(liquidoFatura)}</b>
+              Líquido da fatura = compras {brl(totalFatura)}{totalPcvOrig > 0 && <> − originais PCV {brl(totalPcvOrig)}</>}{totalCreditos > 0 && <> − créditos/descontos {brl(totalCreditos)}</>} = <b>{brl(liquidoFatura)}</b>
               {' '}(compare com o “Total da fatura” do banco; no sistema está {brl(totalSistema)}).
             </div>
           )}
