@@ -22,6 +22,9 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const [descontos, setDescontos] = useState(0);
   const [mesDetectado, setMesDetectado] = useState(false);
   const [mesInferido, setMesInferido] = useState(false);
+  const [lidoOcr, setLidoOcr] = useState(false);
+  const [totalPdf, setTotalPdf] = useState(null);
+  const [msgLendo, setMsgLendo] = useState('Lendo o PDF...');
   const [pcvExcluir, setPcvExcluir] = useState([]);
   const [mostrarJa, setMostrarJa] = useState(false);
   const confirm = useConfirm();
@@ -67,10 +70,13 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
     setStatus('lendo');
     setErro('');
     try {
-      const { extractLinesFromPdf, parseInvoiceLines, parseInvoiceReversals, parseInvoiceCreditos, detectarMesVencimento } = await import('../lib/pdfInvoiceParser');
-      const lines = await extractLinesFromPdf(file);
+      const { extractLinesFromPdf, parseInvoiceLines, parseInvoiceReversals, parseInvoiceCreditos, parseTotalDeclarado, detectarMesVencimento } = await import('../lib/pdfInvoiceParser');
+      setMsgLendo('Lendo o PDF...');
+      const lines = await extractLinesFromPdf(file, setMsgLendo);
+      setLidoOcr(!!lines.ocr);
+      setTotalPdf(parseTotalDeclarado(lines));
       if (!lines.length) {
-        setErro('Esse PDF não tem texto (é uma imagem/foto da fatura), então não dá pra ler automaticamente. Use o PDF da fatura baixado no app ou Internet Banking do banco (aquele em que dá pra selecionar o texto) ou lance manualmente.');
+        setErro('Não consegui ler nenhum texto nesse PDF, nem por reconhecimento de imagem (OCR). Use o PDF da fatura baixado no app ou Internet Banking do banco (aquele em que dá pra selecionar o texto) ou lance manualmente.');
         setStatus('erro');
         return;
       }
@@ -98,7 +104,11 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
       // já lançadas encaixam (parcela certa, sem divergência). Em empate, fica o mês atual da tela.
       if (!detectado) {
         const origs = base.map(b => b.orig);
-        const pontos = m => crossCheck(origs, existingPurchases, m).results.filter(r => r.status === 'ja' && !r.note).length;
+        const pontos = m => {
+          const r = crossCheck(origs, existingPurchases, m);
+          // acertos limpos contam a favor; lançamento do sistema que não aparece no PDF conta contra
+          return r.results.filter(x => x.status === 'ja' && !x.note).length - 2 * r.faltandoNaFatura.length;
+        };
         let melhor = mes, melhorPts = pontos(mes);
         for (let k = -2; k <= 3; k++) {
           const m = ymAdd(viewMonth, k);
@@ -114,7 +124,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
       setStatus('revisao');
     } catch (err) {
       console.error(err);
-      setErro('Não consegui ler esse PDF. Confira se o arquivo não está protegido por senha e tente de novo.');
+      setErro(lidoOcr ? 'Não consegui ler a imagem desse PDF. Tente o PDF da fatura baixado no app/Internet Banking ou lance manualmente.' : 'Não consegui ler esse PDF. Confira se o arquivo não está protegido por senha e tente de novo.');
       setStatus('erro');
     }
   }
@@ -201,7 +211,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
         </>
       )}
 
-      {status === 'lendo' && <div className="hint" style={{ marginTop: 0 }}>Lendo o PDF...</div>}
+      {status === 'lendo' && <div className="hint" style={{ marginTop: 0 }}>{msgLendo}</div>}
 
       {status === 'erro' && (
         <>
@@ -235,6 +245,14 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
             As já lançadas vêm desmarcadas. Parcelas detectadas assumem que a 1ª parcela caiu em meses
             anteriores a {ymLabel(invMonth)}.
           </div>
+          {lidoOcr && (
+            <div className="hint" style={{ marginTop: 6, color: 'var(--amber)' }}>
+              Esse PDF é uma imagem, então li por reconhecimento de texto (OCR) — confira os valores e descrições antes de importar.
+              {totalPdf != null && (Math.abs(liquidoFatura - totalPdf) < 0.015
+                ? <> Total do PDF {brl(totalPdf)} ✓ confere com a soma lida.</>
+                : <> Total do PDF {brl(totalPdf)}, mas a soma lida é {brl(liquidoFatura)} — alguma linha pode ter sido lida errada ou ficou de fora.</>)}
+            </div>
+          )}
           {(convertidas > 0 || totalCreditos > 0) && (
             <div className="hint" style={{ marginTop: 6 }}>
               Líquido da fatura = compras {brl(totalFatura)}{totalPcvOrig > 0 && <> − originais PCV {brl(totalPcvOrig)}</>}{totalCreditos > 0 && <> − créditos/descontos {brl(totalCreditos)}</>} = <b>{brl(liquidoFatura)}</b>

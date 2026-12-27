@@ -8,7 +8,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
  * reconstruídas por posição (y) e ordenadas por x, para não embaralhar
  * colunas que o PDF guarda como pedaços de texto soltos.
  */
-export async function extractLinesFromPdf(file) {
+export async function extractLinesFromPdf(file, onProgress) {
   const buffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
   const lines = [];
@@ -32,6 +32,46 @@ export async function extractLinesFromPdf(file) {
       const text = g.items.sort((a, b) => a.x - b.x).map(it => it.text).join(' ').replace(/\s+/g, ' ').trim();
       if (text) lines.push(text);
     }
+  }
+  // PDF sem texto (ex.: print da tela do app convertido em PDF): lê a imagem por OCR.
+  if (!lines.length) {
+    const ocr = await ocrPdf(pdf, onProgress);
+    ocr.ocr = true;
+    return ocr;
+  }
+  return lines;
+}
+
+async function ocrPdf(pdf, onProgress) {
+  const { createWorker } = await import('tesseract.js');
+  let paginaAtual = 1;
+  const worker = await createWorker('por', 1, {
+    logger: m => {
+      if (m.status === 'recognizing text' && onProgress) onProgress(`Lendo a imagem (OCR) — página ${paginaAtual}/${pdf.numPages}: ${Math.round((m.progress || 0) * 100)}%`);
+    },
+  });
+  const lines = [];
+  try {
+    for (let p = 1; p <= pdf.numPages; p++) {
+      paginaAtual = p;
+      if (onProgress) onProgress(`Lendo a imagem (OCR) — página ${p}/${pdf.numPages}...`);
+      const page = await pdf.getPage(p);
+      const base = page.getViewport({ scale: 1 });
+      const scale = Math.min(2, 1700 / base.width);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      const { data } = await worker.recognize(canvas);
+      for (const l of (data.text || '').split('\n')) {
+        const t = l.replace(/\s+/g, ' ').trim();
+        if (t) lines.push(t);
+      }
+      canvas.width = canvas.height = 0;
+    }
+  } finally {
+    await worker.terminate();
   }
   return lines;
 }
@@ -73,6 +113,16 @@ export function normalizarLinhas(lines) {
       i += 2;
       continue;
     }
+    // Bradesco "Extrato em aberto" (lido por OCR): "14/12 POSTO ATENAS USD 0,00 R$ 0,00 R$ 35,00"
+    const b = cur.match(BRADESCO_EXTRATO_RE);
+    if (b) {
+      const desc = b[2].replace(/[|]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!/^saldo\s+anterior/i.test(desc)) {
+        const val = b[3].replace(/\s/g, '').replace(/^(-?)\./, '$1');
+        out.push(`${dataOcr(b[1])} ${desc} R$ ${val}`);
+      }
+      continue;
+    }
     const m = cur.match(DATA_VALOR_RE);
     if (m && next && !COMECA_DATA_RE.test(next) && !DATA_VALOR_RE.test(next) && /[A-Za-zÀ-ÿ]{2,}/.test(next) && !CABECALHO_RE.test(next)) {
       let desc = next;
@@ -87,6 +137,24 @@ export function normalizarLinhas(lines) {
     out.push(cur);
   }
   return out;
+}
+
+const BRADESCO_EXTRATO_RE = /^(\S{3,7})\s+(.+?)\s+USD\s*[\d.,]+\s+R\$\s*[\d.,]+\s+R\$\s*(-?\s?\.?\d{1,3}(?:\.\d{3})*,\d{2})/i;
+// OCR erra dígito/barra na data ("14112", "O7/12"): tenta recuperar dd/mm; se não der, "00/00" (sem data)
+function dataOcr(tok) {
+  const t = tok.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1');
+  const m = t.match(/^(\d{2})\D?(\d{2})$/);
+  if (m && +m[1] >= 1 && +m[1] <= 31 && +m[2] >= 1 && +m[2] <= 12) return `${m[1]}/${m[2]}`;
+  return '00/00';
+}
+
+/** Total declarado no PDF (ex.: "Total para: ... R$ 217,58"), para conferir uma leitura por OCR. */
+export function parseTotalDeclarado(lines) {
+  for (const l of lines) {
+    const m = l.match(/^total\s+(?:para|da\s+fatura|desta\s+fatura|parcial)\b[^\d-]*?R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+    if (m) return parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
+  }
+  return null;
 }
 
 const ENCARGO_RESUMO_RE = new RegExp(`^(Encargos (?:rotativos|saque|compras parceladas|parcelamento de fatura|parcelamento de rotativo)|IOF)\\s+(\\d{1,3}(?:\\.\\d{3})*,\\d{2})(?![\\d%,])`, 'i');
@@ -138,7 +206,7 @@ export function parseInvoiceLines(rawLines) {
 
     candidates.push({
       key: `${dateStr}-${description}-${value}-${candidates.length}`,
-      dateStr,
+      dateStr: dateStr === '00/00' ? '' : dateStr,
       description,
       value,
       parcelaAtual,
@@ -196,7 +264,7 @@ export function parseInvoiceCreditos(lines) {
     const [, dateStr, descRaw, valueStr] = m;
     const value = parseFloat(valueStr.replace(/\./g, '').replace(',', '.'));
     if (!(value < 0)) continue;
-    if (/pcv|pgto|pagto|pagamento|saldo/i.test(descRaw)) continue;
+    if (/pcv|pgto|pagto|pagamento|saldo|\bpag\b/i.test(descRaw)) continue;
     out.push({ dateStr, description: descRaw.trim(), amount: Math.abs(value) });
   }
   return out;
