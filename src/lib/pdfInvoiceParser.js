@@ -77,7 +77,8 @@ export function parseInvoiceLines(lines) {
     if (!/[A-Za-zÀ-ÿ]{2,}/.test(description)) continue;
 
     let parcelaAtual = null, parcelaTotal = null;
-    const instMatch = description.match(/(?:parcela\s*)?(\d{1,2})\s*(?:\/|\bde\b)\s*(\d{1,2})(?!\d)/i);
+    // IOF/juros/encargos trazem referência tipo "10/26" (mês/ano), que NÃO é parcela
+    const instMatch = /^(iof|juros|encargos|multa)\b/i.test(description) ? null : description.match(/(?:parcela\s*)?(\d{1,2})\s*(?:\/|\bde\b)\s*(\d{1,2})(?!\d)/i);
     if (instMatch) {
       const a = parseInt(instMatch[1], 10), b = parseInt(instMatch[2], 10);
       if (a >= 1 && b >= 2 && a <= b && b <= 48) {
