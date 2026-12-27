@@ -17,6 +17,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const [faltando, setFaltando] = useState([]);
   const [invMonth, setInvMonth] = useState(viewMonth);
   const [reversos, setReversos] = useState([]);
+  const [mesDetectado, setMesDetectado] = useState(false);
   const [pcvExcluir, setPcvExcluir] = useState([]);
   const confirm = useConfirm();
 
@@ -50,10 +51,14 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
     setStatus('lendo');
     setErro('');
     try {
-      const { extractLinesFromPdf, parseInvoiceLines, parseInvoiceReversals } = await import('../lib/pdfInvoiceParser');
+      const { extractLinesFromPdf, parseInvoiceLines, parseInvoiceReversals, detectarMesVencimento } = await import('../lib/pdfInvoiceParser');
       const lines = await extractLinesFromPdf(file);
       const parsed = parseInvoiceLines(lines);
       const rev = parseInvoiceReversals(lines);
+      const detectado = detectarMesVencimento(lines);
+      const mes = detectado || invMonth;
+      setMesDetectado(!!detectado);
+      setInvMonth(mes);
       setReversos(rev);
       if (!parsed.length) {
         setErro('Não encontrei nenhuma linha de compra reconhecível nesse PDF. Pode ser um formato diferente do esperado — confira se o PDF tem texto selecionável (não escaneado/foto) e tente de novo, ou lance manualmente.');
@@ -67,7 +72,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
         parcelado: c.parcelaTotal != null,
         recorrente: c.parcelaTotal == null && pareceAssinatura(c.description),
       }));
-      setItens(cruzar(base, invMonth, rev));
+      setItens(cruzar(base, mes, rev));
       setStatus('revisao');
     } catch (err) {
       console.error(err);
@@ -79,6 +84,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   function mudarMes(novoMes) {
     if (!novoMes) return;
     setInvMonth(novoMes);
+    setMesDetectado(false);
     setItens(lista => cruzar(lista, novoMes));
   }
 
@@ -135,7 +141,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
       {status === 'idle' && (
         <>
           <div className="hint" style={{ marginTop: 0 }}>
-            Escolha o PDF da fatura. O sistema cruza com o que já está lançado nesse cartão e deixa marcado
+            Escolha o PDF da fatura (o mês é detectado pelo vencimento). O sistema cruza com o que já está lançado nesse cartão e deixa marcado
             só o que ainda está de fora. Funciona melhor com PDF exportado direto do banco/app
             (com texto selecionável) — foto ou PDF escaneado não dá pra ler.
           </div>
@@ -169,6 +175,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
               Mês da fatura
               <input type="month" value={invMonth} onChange={e => mudarMes(e.target.value)} style={{ width: 'auto' }} />
             </label>
+            {mesDetectado && <span className="hint" style={{ margin: 0 }}>detectado pelo vencimento no PDF — se estiver errado, troque aqui</span>}
             <span className="hint" style={{ margin: 0 }}>
               {ymLabel(invMonth)}: fatura lida <b>{brl(totalFatura)}</b> ({itens.length} linhas) · já lançado no sistema <b>{brl(totalSistema)}</b>
             </span>

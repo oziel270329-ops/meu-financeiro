@@ -117,3 +117,20 @@ export function parseInvoiceReversals(lines) {
   }
   return out;
 }
+
+/**
+ * Mês da fatura = mês do VENCIMENTO (convenção do app: "Fatura Dez/26" = vence em dezembro).
+ * Procura "Vencimento" no começo do PDF e pega a primeira data dd/mm/aaaa logo em seguida.
+ * Retorna 'YYYY-MM' ou null.
+ */
+export function detectarMesVencimento(lines) {
+  const topo = lines.slice(0, 80);
+  for (let i = 0; i < topo.length; i++) {
+    if (!/venc/i.test(topo[i]) || /atraso|ap[oó]s/i.test(topo[i])) continue;
+    for (let j = i; j <= Math.min(i + 3, topo.length - 1); j++) {
+      const m = topo[j].match(/(\d{2})\/(\d{2})\/(\d{4})/);
+      if (m && +m[2] >= 1 && +m[2] <= 12) return `${m[3]}-${m[2]}`;
+    }
+  }
+  return null;
+}
