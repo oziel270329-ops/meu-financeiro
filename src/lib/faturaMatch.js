@@ -138,3 +138,53 @@ export function sugerirCategoria(description, existing, categoriasValidas) {
 export function pareceAssinatura(description) {
   return REGEX_RECORRENTE.test(description);
 }
+
+// ===== PCV (parcelamento de compra à vista) =====
+// O banco estorna a compra original ("#PCV PARC.COMP.VIST-<LOJA>", valor negativo) e
+// lança o parcelamento como compra nova ("#PCV <LOJA> PARC 01/10"). Se a compra
+// original também entrar, o gasto fica em dobro.
+const RUIDO_PCV = new Set(['pcv', 'parc', 'comp', 'vist', 'governador', 'governa', 'biguacu', 'jose', 'celso', 'ramos']);
+const tokensLoja = d => normDesc(d).split(' ').filter(t => t.length >= 4 && !RUIDO_PCV.has(t));
+const compartilhaLoja = (a, b) => {
+  const ta = tokensLoja(a);
+  const tb = new Set(tokensLoja(b));
+  return ta.length === 0 || ta.some(t => tb.has(t));
+};
+const ehPcv = d => /pcv/i.test(d);
+
+/**
+ * @param candidates   linhas da fatura (mesma ordem de results)
+ * @param results      saída de crossCheck
+ * @param existing     compras já lançadas no cartão
+ * @param reversals    estornos PCV lidos da fatura: { description, amount }
+ * @returns {{ convertidas: Object<number,string>, paraExcluir: Array }}
+ *   convertidas[i] = nota; paraExcluir = compras já lançadas que são a "original" do PCV
+ */
+export function pcvCheck(candidates, results, existing, reversals) {
+  const convertidas = {};
+  const paraExcluir = new Map();
+  (reversals || []).forEach(r => {
+    let idx = -1;
+    let melhor = -1;
+    candidates.forEach((c, i) => {
+      if (convertidas[i] != null || ehPcv(c.description)) return;
+      if (Math.abs(c.value - r.amount) > 0.01) return;
+      const loja = compartilhaLoja(r.description, c.description) ? 1 : 0;
+      if (loja > melhor) { melhor = loja; idx = i; }
+    });
+    if (idx >= 0 && melhor === 1) {
+      convertidas[idx] = `foi parcelada depois (PCV, estorno de ${r.amount.toFixed(2).replace('.', ',')}) — vale a versão parcelada "#PCV…"`;
+      const m = results[idx] && results[idx].match;
+      if (m) paraExcluir.set(m.id, m);
+      return;
+    }
+    // a original pode ter vindo numa fatura anterior e já estar lançada
+    existing.forEach(p => {
+      if (p.recurring || Number(p.installments) !== 1 || ehPcv(p.description)) return;
+      if (Math.abs(Number(p.totalAmount) - r.amount) > 0.01) return;
+      if (!compartilhaLoja(r.description, p.description)) return;
+      paraExcluir.set(p.id, p);
+    });
+  });
+  return { convertidas, paraExcluir: [...paraExcluir.values()] };
+}

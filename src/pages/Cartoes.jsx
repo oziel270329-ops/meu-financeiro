@@ -268,6 +268,7 @@ export default function Cartoes() {
                 existingPurchases={purchases.data.filter(p => p.cardId === c.id)}
                 who={who}
                 onImport={data => purchases.add({ ...data, cardId: c.id })}
+                onRemove={id => purchases.remove(id)}
                 onCancel={() => setImportFor(null)}
               />
             )}

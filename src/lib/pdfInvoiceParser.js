@@ -100,3 +100,20 @@ export function parseInvoiceLines(lines) {
   }
   return candidates;
 }
+
+/**
+ * Estornos de PCV (parcelamento de compra à vista): linhas com valor negativo cuja
+ * descrição traz "PCV". Servem para identificar a compra original que foi parcelada.
+ */
+export function parseInvoiceReversals(lines) {
+  const out = [];
+  for (const raw of lines) {
+    const m = raw.trim().match(LINE_RE);
+    if (!m) continue;
+    const [, dateStr, descRaw, valueStr] = m;
+    const value = parseFloat(valueStr.replace(/\./g, '').replace(',', '.'));
+    if (!(value < 0) || !/pcv/i.test(descRaw)) continue;
+    out.push({ dateStr, description: descRaw.trim(), amount: Math.abs(value) });
+  }
+  return out;
+}
