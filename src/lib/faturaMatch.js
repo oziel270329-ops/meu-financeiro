@@ -123,15 +123,33 @@ const REGRAS_CATEGORIA = [
   [/farma|drog|raia|pacheco|panvel/i, 'Farmácia'],
   [/mercadolivre|mercado livre|shopee|amazon|aliexpress|magalu|magazine|americanas|shein|temu|jim\.com|kabum/i, 'Compras'],
 ];
-const REGEX_RECORRENTE = /netflix|spotify|anthropic|claude|openai|chatgpt|youtube ?premium|disney|hbo|prime video|icloud|google one|deezer|globoplay|paramount|canva/i;
+const REGEX_RECORRENTE = /netflix|spotify|anthropic|claude|openai|chatgpt|youtube ?premium|disney|hbo|prime video|icloud|apple\.com|google ?\*? ?one|lightroom|melimais|meli ?\+|deezer|globoplay|paramount|canva/i;
 
-export function sugerirCategoria(description, existing, categoriasValidas) {
+const SECAO_CAT = [
+  [/restaurante/i, 'Alimentação'], [/supermercado/i, 'Mercado'], [/sa[uú]de/i, 'Saúde'], [/transporte/i, 'Transporte'],
+  [/vestu[aá]rio/i, 'Vestuário'], [/lazer/i, 'Lazer'], [/educa/i, 'Educação'], [/viage/i, 'Viagem'],
+  [/combust/i, 'Combustível'], [/farm[aá]cia/i, 'Farmácia'],
+];
+
+/** Mesma descrição e mesmo valor, lançado à vista nos 3 meses anteriores: provável assinatura. */
+export function repetidaDeMesAnterior(c, existing, invMonth) {
+  if (c.parcelaTotal) return null;
+  const achou = existing.find(p => {
+    if (p.recurring || Number(p.installments) > 1) return false;
+    const d = ymDiff(invMonth, p.firstMonth);
+    return d >= 1 && d <= 3 && Math.abs(Number(p.totalAmount) - c.value) <= 0.01 && descSimilarity(c.description, p.description) >= 0.9;
+  });
+  return achou ? achou.firstMonth : null;
+}
+
+export function sugerirCategoria(description, existing, categoriasValidas, secao) {
   const igual = existing
     .map(p => ({ p, sim: descSimilarity(description, p.description) }))
     .filter(x => x.sim >= 0.9 && x.p.category && categoriasValidas.includes(x.p.category))
     .sort((a, b) => b.sim - a.sim)[0];
   if (igual) return igual.p.category;
   for (const [re, cat] of REGRAS_CATEGORIA) if (re.test(description) && categoriasValidas.includes(cat)) return cat;
+  if (secao) for (const [re, cat] of SECAO_CAT) if (re.test(secao) && categoriasValidas.includes(cat)) return cat;
   return null;
 }
 

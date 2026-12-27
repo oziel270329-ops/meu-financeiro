@@ -58,10 +58,14 @@ const RUIDO_RE = /pagamento\s+(da\s+fatura|efetuado|recebido)|obrigado\s+pelo\s+
  * de parcela "NN/NN" ou "NN de NN" (ex: "02/10" ou "Parcela 2 de 12").
  * Linhas de pagamento/crédito (não são gasto) são descartadas.
  */
+const SECAO_RE = /^(restaurantes|sa[uú]de|servi[cç]os|supermercados|transporte|vestu[aá]rio|lazer|viagens?|educa[cç][aã]o|combust[ií]vel|farm[aá]cia|diversos|outros lan[cç]amentos|compras parceladas|pagamentos\/cr[eé]ditos)$/i;
+
 export function parseInvoiceLines(lines) {
   const candidates = [];
+  let secao = null; // cabeçalho de seção do banco (ex.: BB agrupa por "Restaurantes", "Saúde"...)
   for (const raw of lines) {
     const line = raw.trim();
+    if (SECAO_RE.test(line)) { secao = line; continue; }
     if (RUIDO_RE.test(line)) continue;
     const m = line.match(LINE_RE);
     if (!m) continue;
@@ -96,6 +100,7 @@ export function parseInvoiceLines(lines) {
       value,
       parcelaAtual,
       parcelaTotal,
+      secao,
     });
   }
   return candidates;

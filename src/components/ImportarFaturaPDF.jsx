@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useConfirm } from './ConfirmDialog';
 import { CAT_GASTO, brl, purchaseAmountForMonth, ymAdd, ymLabel } from '../lib/finance';
-import { crossCheck, pareceAssinatura, pcvCheck, sugerirCategoria } from '../lib/faturaMatch';
+import { crossCheck, pareceAssinatura, pcvCheck, repetidaDeMesAnterior, sugerirCategoria } from '../lib/faturaMatch';
 
 /**
  * Importa os lançamentos de uma fatura em PDF para um cartão.
@@ -19,6 +19,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const [reversos, setReversos] = useState([]);
   const [mesDetectado, setMesDetectado] = useState(false);
   const [pcvExcluir, setPcvExcluir] = useState([]);
+  const [mostrarJa, setMostrarJa] = useState(false);
   const confirm = useConfirm();
 
   function cruzar(lista, mes, rev = reversos) {
@@ -35,6 +36,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
         matchDesc: results[i].match ? results[i].match.description : null,
         note: conv || results[i].note || null,
         include: !conv && results[i].status === 'nova',
+        repetiu: repetidaDeMesAnterior(it.orig, existingPurchases, mes),
       };
     });
   }
@@ -68,7 +70,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
       const base = parsed.map(c => ({
         ...c,
         orig: { description: c.description, value: c.value, parcelaAtual: c.parcelaAtual, parcelaTotal: c.parcelaTotal },
-        category: sugerirCategoria(c.description, existingPurchases, CAT_GASTO) || CAT_GASTO[CAT_GASTO.length - 1],
+        category: sugerirCategoria(c.description, existingPurchases, CAT_GASTO, c.secao) || CAT_GASTO[CAT_GASTO.length - 1],
         parcelado: c.parcelaTotal != null,
         recorrente: c.parcelaTotal == null && pareceAssinatura(c.description),
       }));
@@ -93,7 +95,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   }
 
   function toggleAll(value) {
-    setItens(list => list.map(it => ({ ...it, include: value })));
+    setItens(list => list.map(it => (mostrarJa || it.status !== 'ja' ? { ...it, include: value } : it)));
   }
 
   function soNovas() {
@@ -128,6 +130,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   }
 
   const selecionadosCount = itens.filter(it => it.include).length;
+  const visiveis = itens.filter(it => mostrarJa || it.status !== 'ja');
   const novas = itens.filter(it => it.status === 'nova').length;
   const jaLancadas = itens.filter(it => it.status === 'ja').length;
   const divergentes = itens.filter(it => it.status === 'divergente').length;
@@ -187,11 +190,15 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
             As já lançadas vêm desmarcadas. Parcelas detectadas assumem que a 1ª parcela caiu em meses
             anteriores a {ymLabel(invMonth)}.
           </div>
-          <div style={{ overflowX: 'auto' }}>
+          <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '6px 0' }}>
+            <input type="checkbox" checked={mostrarJa} onChange={e => setMostrarJa(e.target.checked)} style={{ width: 'auto', padding: 0 }} />
+            mostrar também as {jaLancadas} já lançadas
+          </label>
+          <div className="table-scroll" style={{ maxHeight: '65vh' }}>
             <table>
               <thead>
                 <tr>
-                  <th><input type="checkbox" checked={selecionadosCount === itens.length} onChange={e => toggleAll(e.target.checked)} style={{ width: 'auto', padding: 0 }} /></th>
+                  <th><input type="checkbox" checked={visiveis.length > 0 && visiveis.every(it => it.include)} onChange={e => toggleAll(e.target.checked)} style={{ width: 'auto', padding: 0 }} /></th>
                   <th>Data</th>
                   <th>Descrição</th>
                   <th>Categoria</th>
@@ -201,7 +208,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
                 </tr>
               </thead>
               <tbody>
-                {itens.map(it => (
+                {visiveis.map(it => (
                   <tr
                     key={it.key}
                     style={
@@ -252,8 +259,11 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
                       {!it.parcelado && (
                         <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 4, margin: '4px 0 0' }}>
                           <input type="checkbox" checked={it.recorrente} onChange={e => updateItem(it.key, { recorrente: e.target.checked })} style={{ width: 'auto', padding: 0 }} />
-                          recorrente (assinatura)
+                          <span style={{ whiteSpace: 'nowrap' }}>recorrente</span>
                         </label>
+                      )}
+                      {!it.parcelado && !it.recorrente && it.repetiu && (
+                        <div className="hint" style={{ margin: '2px 0 0', color: 'var(--amber)' }}>igual em {ymLabel(it.repetiu)} — assinatura?</div>
                       )}
                     </td>
                     <td></td>
