@@ -124,6 +124,24 @@ export function parseInvoiceReversals(lines) {
 }
 
 /**
+ * Créditos/descontos na fatura que NÃO são pagamento nem PCV (ex.: "DESC AUTOMATICO ANUD. TIT-PARC", estornos).
+ * Servem para zerar cobranças (anuidade com desconto) e para fechar o total líquido da fatura.
+ */
+export function parseInvoiceCreditos(lines) {
+  const out = [];
+  for (const raw of lines) {
+    const m = raw.trim().match(LINE_RE);
+    if (!m) continue;
+    const [, dateStr, descRaw, valueStr] = m;
+    const value = parseFloat(valueStr.replace(/\./g, '').replace(',', '.'));
+    if (!(value < 0)) continue;
+    if (/pcv|pgto|pagto|pagamento|saldo/i.test(descRaw)) continue;
+    out.push({ dateStr, description: descRaw.trim(), amount: Math.abs(value) });
+  }
+  return out;
+}
+
+/**
  * Mês da fatura = mês do VENCIMENTO (convenção do app: "Fatura Dez/26" = vence em dezembro).
  * Procura "Vencimento" no começo do PDF e pega a primeira data dd/mm/aaaa logo em seguida.
  * Retorna 'YYYY-MM' ou null.

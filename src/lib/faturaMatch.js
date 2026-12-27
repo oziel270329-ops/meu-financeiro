@@ -206,3 +206,28 @@ export function pcvCheck(candidates, results, existing, reversals) {
   });
   return { convertidas, paraExcluir: [...paraExcluir.values()] };
 }
+
+
+/**
+ * Anuidade parcelada que o banco zera com "DESC AUTOMATICO ANUD": a cobrança e o desconto têm o mesmo valor
+ * e se anulam (líquido R$ 0). Não deve ser lançada; se já foi, aponta o lançamento existente para excluir.
+ * Retorna { isentas: {idx: nota}, paraExcluir: [purchase], creditosUsados: soma dos descontos }.
+ */
+export function anuidadeCheck(candidates, creditos, existing, invMonth) {
+  const isentas = {};
+  const usados = new Set();
+  let soma = 0;
+  const desc = (creditos || []).filter(c => /anuid|anud/i.test(c.description));
+  candidates.forEach((c, i) => {
+    if (!/anuidade/i.test(c.description)) return;
+    const j = desc.findIndex((d, k) => !usados.has(k) && Math.abs(d.amount - c.value) < 0.015);
+    if (j < 0) return;
+    usados.add(j);
+    soma += desc[j].amount;
+    isentas[i] = `zerada pelo desconto automático da anuidade (-${c.value.toFixed(2).replace('.', ',')}) — líquido R$ 0,00, não precisa lançar`;
+  });
+  const paraExcluir = Object.keys(isentas).length
+    ? existing.filter(p => /anuidade/i.test(p.description) && purchaseAmountForMonth(p, invMonth) > 0)
+    : [];
+  return { isentas, paraExcluir, creditosUsados: soma };
+}

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useConfirm } from './ConfirmDialog';
 import { CAT_GASTO, brl, purchaseAmountForMonth, ymAdd, ymLabel } from '../lib/finance';
-import { crossCheck, pareceAssinatura, pcvCheck, repetidaDeMesAnterior, sugerirCategoria } from '../lib/faturaMatch';
+import { anuidadeCheck, crossCheck, pareceAssinatura, pcvCheck, repetidaDeMesAnterior, sugerirCategoria } from '../lib/faturaMatch';
 
 /**
  * Importa os lançamentos de uma fatura em PDF para um cartão.
@@ -17,25 +17,32 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const [faltando, setFaltando] = useState([]);
   const [invMonth, setInvMonth] = useState(viewMonth);
   const [reversos, setReversos] = useState([]);
+  const [creditos, setCreditos] = useState([]);
+  const [anuExcluir, setAnuExcluir] = useState([]);
+  const [descontos, setDescontos] = useState(0);
   const [mesDetectado, setMesDetectado] = useState(false);
   const [pcvExcluir, setPcvExcluir] = useState([]);
   const [mostrarJa, setMostrarJa] = useState(false);
   const confirm = useConfirm();
 
-  function cruzar(lista, mes, rev = reversos) {
+  function cruzar(lista, mes, rev = reversos, cred = creditos) {
     const origs = lista.map(it => it.orig);
     const { results, faltandoNaFatura } = crossCheck(origs, existingPurchases, mes);
     const { convertidas, paraExcluir } = pcvCheck(origs, results, existingPurchases, rev);
+    const anu = anuidadeCheck(origs, cred, existingPurchases, mes);
     setFaltando(faltandoNaFatura);
     setPcvExcluir(paraExcluir);
+    setAnuExcluir(anu.paraExcluir);
+    setDescontos(anu.creditosUsados);
     return lista.map((it, i) => {
       const conv = convertidas[i];
+      const isenta = anu.isentas[i];
       return {
         ...it,
-        status: conv ? 'convertida' : results[i].status,
+        status: isenta ? 'isenta' : conv ? 'convertida' : results[i].status,
         matchDesc: results[i].match ? results[i].match.description : null,
-        note: conv || results[i].note || null,
-        include: !conv && results[i].status === 'nova',
+        note: isenta || conv || results[i].note || null,
+        include: !isenta && !conv && results[i].status === 'nova',
         repetiu: repetidaDeMesAnterior(it.orig, existingPurchases, mes),
       };
     });
@@ -47,21 +54,29 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
     }
   }
 
+  async function excluirAnuidade(p) {
+    if (await confirm(`Excluir "${p.description}" (${brl(p.totalAmount)})? O banco zera a anuidade com um desconto automático do mesmo valor, então ela não pesa na fatura.`)) {
+      await onRemove(p.id);
+    }
+  }
+
   async function handleFile(e) {
     const file = e.target.files?.[0];
     if (!file) return;
     setStatus('lendo');
     setErro('');
     try {
-      const { extractLinesFromPdf, parseInvoiceLines, parseInvoiceReversals, detectarMesVencimento } = await import('../lib/pdfInvoiceParser');
+      const { extractLinesFromPdf, parseInvoiceLines, parseInvoiceReversals, parseInvoiceCreditos, detectarMesVencimento } = await import('../lib/pdfInvoiceParser');
       const lines = await extractLinesFromPdf(file);
       const parsed = parseInvoiceLines(lines);
       const rev = parseInvoiceReversals(lines);
+      const cred = parseInvoiceCreditos(lines);
       const detectado = detectarMesVencimento(lines);
       const mes = detectado || invMonth;
       setMesDetectado(!!detectado);
       setInvMonth(mes);
       setReversos(rev);
+      setCreditos(cred);
       if (!parsed.length) {
         setErro('Não encontrei nenhuma linha de compra reconhecível nesse PDF. Pode ser um formato diferente do esperado — confira se o PDF tem texto selecionável (não escaneado/foto) e tente de novo, ou lance manualmente.');
         setStatus('erro');
@@ -74,7 +89,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
         parcelado: c.parcelaTotal != null,
         recorrente: c.parcelaTotal == null && pareceAssinatura(c.description),
       }));
-      setItens(cruzar(base, mes, rev));
+      setItens(cruzar(base, mes, rev, cred));
       setStatus('revisao');
     } catch (err) {
       console.error(err);
@@ -136,6 +151,10 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const divergentes = itens.filter(it => it.status === 'divergente').length;
   const convertidas = itens.filter(it => it.status === 'convertida').length;
   const excluirVisiveis = pcvExcluir.filter(p => existingPurchases.some(e => e.id === p.id));
+  const anuVisiveis = anuExcluir.filter(p => existingPurchases.some(e => e.id === p.id));
+  const isentas = itens.filter(it => it.status === 'isenta').length;
+  const totalPcvOrig = itens.filter(it => it.status === 'convertida').reduce((s, it) => s + (Number(it.orig.value) || 0), 0);
+  const liquidoFatura = Math.round((totalFatura - totalPcvOrig - descontos) * 100) / 100;
   const totalFatura = itens.reduce((s, it) => s + (Number(it.orig.value) || 0), 0);
   const totalSistema = existingPurchases.reduce((s, p) => s + purchaseAmountForMonth(p, invMonth), 0);
 
@@ -185,11 +204,18 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
           </div>
           <div className="hint" style={{ marginTop: 6 }}>
             <b>{novas}</b> nova(s) de fora do sistema · <b>{jaLancadas}</b> já lançada(s)
+            {isentas > 0 && <> · <b>{isentas}</b> anuidade zerada por desconto automático (não lança)</>}
             {convertidas > 0 && <> · <b>{convertidas}</b> compra(s) original(is) parcelada(s) depois (PCV), fora da importação</>}
             {divergentes > 0 && <> · <b style={{ color: 'var(--amber)' }}>{divergentes}</b> parecida(s) com 1ª parcela divergente (conferir)</>}.
             As já lançadas vêm desmarcadas. Parcelas detectadas assumem que a 1ª parcela caiu em meses
             anteriores a {ymLabel(invMonth)}.
           </div>
+          {(convertidas > 0 || descontos > 0) && (
+            <div className="hint" style={{ marginTop: 6 }}>
+              Líquido da fatura = compras {brl(totalFatura)}{totalPcvOrig > 0 && <> − originais PCV {brl(totalPcvOrig)}</>}{descontos > 0 && <> − descontos {brl(descontos)}</>} = <b>{brl(liquidoFatura)}</b>
+              {' '}(compare com o “Total da fatura” do banco; no sistema está {brl(totalSistema)}).
+            </div>
+          )}
           <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '6px 0' }}>
             <input type="checkbox" checked={mostrarJa} onChange={e => setMostrarJa(e.target.checked)} style={{ width: 'auto', padding: 0 }} />
             mostrar também as {jaLancadas} já lançadas
@@ -212,7 +238,7 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
                   <tr
                     key={it.key}
                     style={
-                      it.status === 'ja' || it.status === 'convertida' ? { opacity: 0.6 }
+                      it.status === 'ja' || it.status === 'convertida' || it.status === 'isenta' ? { opacity: 0.6 }
                         : it.status === 'divergente' ? { background: 'rgba(245,166,35,.12)' }
                           : undefined
                     }
@@ -224,6 +250,11 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
                       {it.status === 'ja' && (
                         <div className="hint" style={{ margin: 0, color: 'var(--green)' }}>
                           ✓ já lançado{it.matchDesc && it.matchDesc !== it.description ? ` como "${it.matchDesc}"` : ''}{it.note ? ` — ${it.note}` : ''}
+                        </div>
+                      )}
+                      {it.status === 'isenta' && (
+                        <div className="hint" style={{ margin: 0, color: 'var(--amber)' }}>
+                          {it.note}
                         </div>
                       )}
                       {it.status === 'convertida' && (
@@ -280,6 +311,18 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
                 <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
                   <span style={{ flex: 1 }}>{p.description} — {brl(p.totalAmount)}</span>
                   <button type="button" className="btn secondary" onClick={() => excluirOriginal(p)}>Excluir original</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {anuVisiveis.length > 0 && (
+            <div className="hint" style={{ border: '1px solid var(--amber)', borderRadius: 6, padding: 8, marginTop: 10 }}>
+              <b>Anuidade já lançada, mas zerada pelo banco</b> — está somando {brl(descontos)} a mais por mês na fatura:
+              {anuVisiveis.map(p => (
+                <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
+                  <span style={{ flex: 1 }}>{p.description} — {brl(p.totalAmount)}</span>
+                  <button type="button" className="btn secondary" onClick={() => excluirAnuidade(p)}>Excluir anuidade</button>
                 </div>
               ))}
             </div>
