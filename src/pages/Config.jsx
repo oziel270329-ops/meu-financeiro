@@ -175,6 +175,15 @@ export default function Config() {
     if (editId) { await cards.update(editId, payload); cancelEdit(); }
     else { await cards.add(payload); setForm(emptyForm); }
   }
+  const [limpando, setLimpando] = useState(null);
+  async function handleClearCard(c) {
+    const lista = purchases.data.filter(p => p.cardId === c.id);
+    if (!lista.length) return;
+    if (!(await confirm(`Apagar os ${lista.length} lançamento(s) do cartão "${c.name}"? O cartão continua cadastrado, só as compras são removidas. Essa ação não pode ser desfeita.`))) return;
+    setLimpando(c.id);
+    try { for (const p of lista) await purchases.remove(p.id); }
+    finally { setLimpando(null); }
+  }
   async function handleDelete(c) {
     if (await confirm(`Excluir o cartão "${c.name}" e todas as compras lançadas nele? Essa ação não pode ser desfeita.`)) {
       const toDelete = purchases.data.filter(p => p.cardId === c.id);
@@ -225,7 +234,7 @@ export default function Config() {
         <div className="panel-title">Cartões cadastrados ({cards.data.length})</div>
         {cards.data.length ? (
           <table>
-            <thead><tr><th>Nome</th><th>Limite</th><th>Fecha</th><th>Vence</th><th></th></tr></thead>
+            <thead><tr><th>Nome</th><th>Limite</th><th>Fecha</th><th>Vence</th><th>Lançamentos</th><th></th></tr></thead>
             <tbody>
               {cards.data.map(c => (
                 <tr key={c.id}>
@@ -233,6 +242,15 @@ export default function Config() {
                   <td className="num" data-label="Limite">{brl(c.limit)}</td>
                   <td data-label="Fecha">dia {c.closingDay}</td>
                   <td data-label="Vence">dia {c.dueDay}</td>
+                  <td data-label="Lançamentos" style={{ whiteSpace: 'nowrap' }}>
+                    {purchases.data.filter(p => p.cardId === c.id).length}
+                    {' '}
+                    <button className="btn secondary" style={{ padding: '4px 8px', fontSize: 12 }}
+                      disabled={limpando === c.id || !purchases.data.some(p => p.cardId === c.id)}
+                      onClick={() => handleClearCard(c)}>
+                      {limpando === c.id ? 'Apagando...' : 'Limpar lançamentos'}
+                    </button>
+                  </td>
                   <td>
                     <button className="btn-icon" onClick={() => startEdit(c)}>✎</button>
                     <button className="btn-icon" onClick={() => handleDelete(c)}>✕</button>
