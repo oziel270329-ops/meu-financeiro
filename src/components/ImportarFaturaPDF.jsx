@@ -154,8 +154,8 @@ export default function ImportarFaturaPDF({ cardId, viewMonth, existingPurchases
   const anuVisiveis = anuExcluir.filter(p => existingPurchases.some(e => e.id === p.id));
   const isentas = itens.filter(it => it.status === 'isenta').length;
   const totalPcvOrig = itens.filter(it => it.status === 'convertida').reduce((s, it) => s + (Number(it.orig.value) || 0), 0);
-  const liquidoFatura = Math.round((totalFatura - totalPcvOrig - descontos) * 100) / 100;
   const totalFatura = itens.reduce((s, it) => s + (Number(it.orig.value) || 0), 0);
+  const liquidoFatura = Math.round((totalFatura - totalPcvOrig - descontos) * 100) / 100;
   const totalSistema = existingPurchases.reduce((s, p) => s + purchaseAmountForMonth(p, invMonth), 0);
 
   return (
